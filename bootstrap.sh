@@ -33,6 +33,12 @@ if ! has_command "uv"; then
     PATH="${HOME}/.local/bin:${PATH}"
 fi
 
+# Installs cargo (rust toolchain) if necessary
+if ! has_command "cargo" && [ ! -x "${HOME}/.cargo/bin/cargo" ]; then
+    title "Installing cargo"
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -q -y --no-modify-path
+fi
+
 uv run ./install.py
 
 

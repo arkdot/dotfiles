@@ -1,33 +1,32 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["rich", "requests", "pydantic"]
+# dependencies = ["rich", "pydantic"]
 # ///
 
 """Boostraps dotfiles.
 
 Directories will be created, and files will be symlinked.
+Homebrew is installed if necessary, then used to install the packages
+listed in `packages.json`.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
-import re
+import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
-from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+import urllib.request
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
-from platform import uname_result
-from typing import Annotated, Literal
-from urllib.parse import urlparse
 
-import requests
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from rich.console import Console
 from rich.progress import Progress
 from rich.prompt import Confirm
@@ -35,311 +34,145 @@ from rich.prompt import Confirm
 # Rich console for logging & prompting
 console = Console(stderr=True, highlight=False)
 
-
-@dataclass(frozen=True)
-class SystemInfo:
-    """Stores system informations (os, architecture...)."""
-
-    _uname: uname_result = field(init=False, default_factory=platform.uname)
-
-    @property
-    def arch(self) -> str:
-        return self._uname.machine
-
-    @property
-    def os(self) -> str:
-        return self._uname.system.lower()
-
-    @property
-    def os_alias(self) -> str:
-        if self.os == "darwin":
-            return "macos"
-        return self.os
-
-    @property
-    def vendor(self) -> str:
-        if self.os == "darwin":
-            return "apple"
-        return "unknown"
-
-    def asdict(self):
-        return {key: getattr(self, key) for key in ("arch", "os", "os_alias", "vendor")}
+OS = platform.system().lower()  # "darwin" or "linux"
 
 
-SYSTEM = SystemInfo()
+# == Homebrew ===========================================================================================
 
-# == GitHub interactions ================================================================================
+HOMEBREW_INSTALLER_URL = "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
 
+# Preferred installation prefix.
+HOMEBREW_USER_PREFIX = Path.home() / ".homebrew"
 
-@dataclass
-class GitHubRepo:
-    GITHUB_API = "https://api.github.com"
-
-    owner: str
-    repo: str
-
-    def __init__(self, homepage: str):
-        """Initializes a GitHubRepo the repo home page.
-
-        Args:
-            homepage: github.com project url (https://github.com/<owner>/<repo>)
-
-        Raises:
-            ValueError: if url does not repect expected format
-        """
-        parsed = urlparse(homepage)
-
-        if parsed.netloc != "github.com":
-            raise ValueError("GitHubRepo home page url must start with github.com")
-
-        tokens = parsed.path.split("/")[1:]
-        if len(tokens) != 2:
-            raise ValueError(f"Misformatted GitHub repository url: {homepage!s}")
-
-        self.owner = tokens[0]
-        self.repo = tokens[1]
-
-    @property
-    def release_url(self) -> str:
-        return f"{self.GITHUB_API}/repos/{self.owner}/{self.repo}/releases"
-
-    def get_release_list(self) -> list[GitHubRelease]:
-        response = requests.get(self.release_url)
-        response.raise_for_status()
-        return [GitHubRelease.model_validate(item) for item in response.json()]
-
-    def get_release(self, version: str) -> GitHubRelease:
-        releases = self.get_release_list()
-        if releases and version == "latest":
-            return releases[0]
-        by_version = {r.version: r for r in releases}
-        if version not in by_version:
-            raise ValueError(f"cannot find version {version!r} in release list")
-        return by_version[version]
+# Homebrew default prefixes. The installer refuses prefixes longer than these.
+HOMEBREW_DEFAULT_PREFIXES = {
+    "darwin": Path("/opt/homebrew"),
+    "linux": Path("/home/linuxbrew/.linuxbrew"),
+}
 
 
-class GitHubAsset(BaseModel):
-    browser_download_url: str
-    name: str
+def find_brew() -> Path | None:
+    """Returns the path to the `brew` executable, or None if Homebrew is not installed."""
+    candidates = [HOMEBREW_USER_PREFIX]
+    if OS in HOMEBREW_DEFAULT_PREFIXES:
+        candidates.append(HOMEBREW_DEFAULT_PREFIXES[OS])
+
+    for prefix in candidates:
+        brew = prefix / "bin" / "brew"
+        if os.access(brew, os.X_OK):
+            return brew
+
+    if found := shutil.which("brew"):
+        return Path(found)
+    return None
 
 
-class GitHubRelease(BaseModel):
-    html_url: str
-    tag_name: str
-    assets: list[GitHubAsset]
+def homebrew_prefix() -> Path:
+    """Returns the prefix Homebrew should be installed to.
 
-    @property
-    def version(self) -> str:
-        match = re.match("v?(.*)", self.tag_name)
-        if not match:
-            raise ValueError(f"Cannot parse tag {self.tag_name!s}")
-        return match.group(1)
-
-    def get_asset(self, name: str) -> GitHubAsset:
-        """Returns the asset with given name.
-
-        Raises:
-            ValueError: if the requested asset does not exist in the release.
-        """
-        assets = {asset.name: asset for asset in self.assets}
-        if name not in assets:
-            raise ValueError(
-                f"Cannot find asset {name!r} in last release assets (see {self.html_url})"
-            )
-        return assets[name]
-
-
-# == Tarball extraction =================================================================================
-class FilterBase:
-    """Filter base class for tar that can be chained.
-
-    Stores members in `seen` the same member is not seen multiple time, which
-    for some reason is the case if not taken care of.
+    `~/.homebrew` is used when the official installer accepts it, i.e. when it is not
+    longer than the default prefix (never the case on macOS). Otherwise, falls back to
+    the default prefix.
     """
-
-    def __init__(self):
-        self._next: FilterBase | None = None
-
-    def __call__(
-        self, member: tarfile.TarInfo | None, path: Path
-    ) -> tarfile.TarInfo | None:
-        if self._next:
-            member = self._next.__call__(member, path)
-        return member
-
-    def add(self, other: FilterBase) -> FilterBase:
-        self._next = other
-        return self
-
-    def __exit__(self, *exc_info):
-        pass
+    default = HOMEBREW_DEFAULT_PREFIXES[OS]
+    user_prefix = HOMEBREW_USER_PREFIX.parent.resolve() / HOMEBREW_USER_PREFIX.name
+    if len(str(user_prefix)) <= len(str(default)):
+        return user_prefix
+    return default
 
 
-class StripComponentsFilter(FilterBase):
-    def __init__(self, n: int = 1):
-        super().__init__()
-        self.n = n
+def install_homebrew(dry_run: bool) -> Path | None:
+    """Installs Homebrew using the official installer.
 
-    def __call__(
-        self, member: tarfile.TarInfo | None, path: Path
-    ) -> tarfile.TarInfo | None:
-        if member and member.name != ".":
-            parts = Path(member.name).parts
-            assert len(parts) >= self.n
-            member.name = str(Path(*parts[self.n :]))
-            return super().__call__(member, path)
+    Returns:
+        The path to the `brew` executable, or None on failure (or dry run).
+    """
+    if OS not in HOMEBREW_DEFAULT_PREFIXES:
+        error(f"Homebrew is not supported on {OS!r}")
         return None
 
+    prefix = homebrew_prefix()
+    if prefix != HOMEBREW_USER_PREFIX:
+        console.print(
+            f"[yellow]{HOMEBREW_USER_PREFIX} is longer than the default prefix: "
+            f"installing Homebrew to {prefix}"
+        )
 
-class CustomTargetsFilter(FilterBase):
-    def __init__(self, targets: dict[str, str]):
-        super().__init__()
-        self.targets = {Path(source): Path(dest) for source, dest in targets.items()}
-
-    def __call__(
-        self, member: tarfile.TarInfo | None, path: Path
-    ) -> tarfile.TarInfo | None:
-        if member:
-            path = Path(member.name)
-            for target, dest_dir in self.targets.items():
-                if path.is_relative_to(target):
-                    member.name = str(dest_dir / path)
-                    return super().__call__(member, path)
+    console.print(f"[cyan]==> Installing Homebrew to {prefix}")
+    if dry_run:
         return None
 
+    # The default prefix requires root permissions: ask for the password now, since
+    # the installer runs non-interactively and would fail otherwise.
+    if prefix != HOMEBREW_USER_PREFIX and not os.access(prefix, os.W_OK):
+        subprocess.run(["sudo", "-v"], check=True)
 
-def download_tarball(
-    url: str,
-    target_dir: Path = Path(),
-    strip_components: int = 0,
-    targets: dict[str, str] | None = None,
-):
-    """Downloads and extracts a tarball to `target_dir`."""
+    with tempfile.NamedTemporaryFile(mode="wb", suffix=".sh") as fp:
+        with urllib.request.urlopen(HOMEBREW_INSTALLER_URL) as response:
+            fp.write(response.read())
+        fp.flush()
 
-    filter_func = StripComponentsFilter(strip_components)
-    if targets:
-        filter_func.add(CustomTargetsFilter(targets))
+        result = subprocess.run(
+            ["bash", fp.name, "--path", str(prefix)],
+            env=os.environ | {"NONINTERACTIVE": "1"},
+            check=False,
+        )
 
-    # Not pretty.
-    # Reasons are:
-    #   1) using `extract_all(filter_func=...)` does crashes for some dubious reason.
-    #   2) we have to get the list of all members and pass it to `extractall`
-    #   3) we cannot do that by streaming the request into `tarfile.open`
-    with tempfile.TemporaryFile() as fp:
-        response = requests.get(url)
-        response.raise_for_status()
-        fp.write(response.content)
-        fp.seek(0)
-
-        with tarfile.open(fileobj=fp, mode="r:gz") as tarobj:
-            members = [filter_func(m, Path()) for m in tarobj.getmembers()]
-            members = [m for m in members if m is not None]
-            tarobj.extractall(path=target_dir, members=members)
+    if result.returncode != 0:
+        error("Homebrew installation failed")
+        return None
+    return prefix / "bin" / "brew"
 
 
-# =======================================================================================================
+# == Packages ===========================================================================================
 
 
 class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-OSType = Literal["darwin", "linux", "*"]
-
-
-class TarStrategy(StrictModel):
-    """Install packages by downloading and uncompressing tarballs."""
-
-    strategy: Literal["tar"]
-    version: str
-    url: str
-    asset_name_format: dict[OSType, str]
-    targets: dict[str, str] = Field(default_factory=dict)
-    strip_components: int = 1
-
-    @property
-    def asset_name(self) -> str:
-        d = SYSTEM.asdict()
-        d["version"] = self.version
-        key = "*" if "*" in self.asset_name_format else SYSTEM.os
-        return self.asset_name_format[key].format(**d)
-
-    @property
-    def asset_url(self) -> str:
-        return (
-            GitHubRepo(self.url)
-            .get_release(self.version)
-            .get_asset(self.asset_name)
-            .browser_download_url
-        )
-
-    def install(self, target_dir: Path):
-        download_tarball(
-            self.asset_url,
-            target_dir,
-            strip_components=self.strip_components,
-            targets=self.targets,
-        )
-
-
-class CargoStrategy(StrictModel):
-    """Install packages using `cargo install`."""
-
-    strategy: Literal["cargo"]
-    package: str
-
-    def install(self, target_dir: Path):
-        cargo_install(
-            self.package, cargo_executable=Path.home() / ".cargo" / "bin" / "cargo"
-        )
-
-
-class ScriptStrategy(StrictModel):
-    strategy: Literal["script"]
-    script: Sequence[str]
-    interpreter: str = "bash"
-
-    def install(self, target_dir: Path):
-        with tempfile.NamedTemporaryFile(mode="wt") as fp:
-            fp.write("\n".join(self.script))
-            fp.seek(0)
-
-            subprocess.run(
-                [self.interpreter, fp.name], check=True, capture_output=True, text=True
-            )
-
-
-InstallStrategy = Annotated[
-    TarStrategy | CargoStrategy | ScriptStrategy, Field(discriminator="strategy")
-]
-
-
-class Package(BaseModel):
-    """A program to install."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class BrewPackage(StrictModel):
+    """A formula or cask, and the executable used to tell whether it is already installed."""
 
     name: str
-    install: dict[OSType, InstallStrategy]
-    executable: str = Field(default="")
+    executable: str = ""
 
     @model_validator(mode="before")
     @classmethod
-    def set_default_executable(cls, data):
-        if isinstance(data, dict) and "executable" not in data:
-            data["executable"] = data["name"]
+    def from_string(cls, data):
+        if isinstance(data, str):
+            data = {"name": data}
+        if isinstance(data, dict) and not data.get("executable"):
+            data = data | {"executable": data["name"]}
         return data
 
-    def do_install(self, target_dir: Path):
-        try:
-            if "*" in self.install:
-                self.install["*"].install(target_dir)
-            else:
-                self.install[SYSTEM.os].install(target_dir)
-        except Exception as exc:
-            error(f"Install failed: {exc!s}")
-            return False
-        return True
+
+class PackageGroup(StrictModel):
+    formulae: list[BrewPackage] = Field(default_factory=list)
+    casks: list[BrewPackage] = Field(default_factory=list)
+
+
+class PackageList(StrictModel):
+    """Contents of `packages.json`: packages for all OSes, then OS specific packages."""
+
+    common: PackageGroup = Field(default_factory=PackageGroup)
+    darwin: PackageGroup = Field(default_factory=PackageGroup)
+    linux: PackageGroup = Field(default_factory=PackageGroup)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def none_as_empty(cls, value):
+        return {} if value is None else value
+
+    def for_os(self, os_name: str) -> PackageGroup:
+        specific: PackageGroup = getattr(self, os_name, PackageGroup())
+        return PackageGroup(
+            formulae=self.common.formulae + specific.formulae,
+            casks=self.common.casks + specific.casks,
+        )
+
+
+# =======================================================================================================
 
 
 @dataclass(frozen=True)
@@ -485,48 +318,75 @@ def symlink_dotfiles(root: Path, destination: Path, config: Config):
 
 
 def has_command(command: str) -> bool:
-    """Invokes the commands and returns true if commands exists."""
-    result = subprocess.run(["which", command], check=False, capture_output=True)
-    return result.returncode == 0
+    """Returns true if `command` is found in PATH."""
+    return shutil.which(command) is not None
 
 
-def cargo_install(package: str, cargo_executable: Path) -> bool:
-    """Run `cargo install --locked <package>`."""
-    result = subprocess.run(
-        [cargo_executable, "install", "--locked", package],
-        capture_output=True,
-        check=False,
-    )
-    return result.returncode == 0
+def brew_install(brew: Path, package: BrewPackage, cask: bool) -> bool:
+    """Runs `brew install [--cask] <package>` and displays progress."""
+    command = [str(brew), "install", *(["--cask"] if cask else []), package.name]
+    prefix = f"==> {package.name}"
+
+    with Progress(console=console) as progress:
+        task = progress.add_task(f"[cyan]{prefix}...", total=None)
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        if result.returncode == 0:
+            progress.update(task, description=f"[green]{prefix}: Done!")
+            return True
+        progress.update(task, description=f"[bold red]{prefix}: Failed")
+
+    error(f"{' '.join(command)}:\n{result.stderr.strip()}")
+    return False
 
 
-def install_tools(dry_run: bool, target_dir: Path):
-    """Install tools listed in `packages.json`."""
+def install_tools(dry_run: bool):
+    """Installs Homebrew if necessary, then packages listed in `packages.json`.
 
+    Packages whose executable is already available are skipped.
+    """
     packages_list_path = Path("packages.json")
-    if packages_list_path.exists():
-        tools = [
-            Package.model_validate(p)
-            for p in json.loads(packages_list_path.read_text())
-        ]
+    if not packages_list_path.exists():
+        return
 
-        for tool in tools:
-            if dry_run or has_command(tool.executable):
-                console.print(f"[cyan]==> {tool.name}: skipping")
+    packages = PackageList.model_validate(
+        json.loads(packages_list_path.read_text())
+    ).for_os(OS)
 
-            else:
-                with Progress(console=console) as progress:
-                    prefix = f"==> {tool.name}"
-                    task = progress.add_task(
-                        f"[cyan]{prefix}...", total=None
-                    )
-                    success = tool.do_install(target_dir)
-                    if success:
-                        progress.update(task, description=f"[green]{prefix}: Done!")
-                    else:
-                        progress.update(
-                            task, description=f"[bold red]{prefix}: Failed"
-                        )
+    to_install = [
+        (package, cask)
+        for cask, group in ((False, packages.formulae), (True, packages.casks))
+        for package in group
+    ]
+
+    brew = find_brew()
+    if brew is not None:
+        # Makes packages installed by Homebrew visible to `has_command`
+        os.environ["PATH"] = f"{brew.parent}{os.pathsep}{os.environ['PATH']}"
+
+    missing = []
+    for package, cask in to_install:
+        if has_command(package.executable):
+            console.print(f"[cyan]==> {package.name}: already installed, skipping")
+        else:
+            missing.append((package, cask))
+
+    if not missing:
+        return
+
+    if brew is None:
+        brew = install_homebrew(dry_run)
+        if brew is None:
+            if not dry_run:
+                error("Homebrew is not available: cannot install packages")
+            for package, _ in missing:
+                console.print(f"[cyan]==> {package.name}: would be installed")
+            return
+
+    for package, cask in missing:
+        if dry_run:
+            console.print(f"[cyan]==> {package.name}: would be installed")
+        else:
+            brew_install(brew, package, cask)
 
 
 def main():
@@ -547,7 +407,7 @@ def main():
         symlink_dotfiles(source_root, dest_root, config)
 
         header("== Installing tools ==================================")
-        install_tools(config.dry_run, dest_root / ".local")
+        install_tools(config.dry_run)
 
     if config.dry_run:
         console.print()
