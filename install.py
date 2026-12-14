@@ -41,8 +41,12 @@ OS = platform.system().lower()  # "darwin" or "linux"
 
 HOMEBREW_INSTALLER_URL = "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
 
-# Preferred installation prefix.
-HOMEBREW_USER_PREFIX = Path.home() / ".homebrew"
+# Preferred installation prefix. Home is resolved since the installer resolves symlinks
+# before checking the prefix length.
+HOMEBREW_USER_PREFIX = Path.home().resolve() / ".homebrew"
+
+# Timeout (seconds) for downloading the Homebrew installer.
+DOWNLOAD_TIMEOUT = 30
 
 # Homebrew default prefixes. The installer refuses prefixes longer than these.
 HOMEBREW_DEFAULT_PREFIXES = {
@@ -75,9 +79,8 @@ def homebrew_prefix() -> Path:
     the default prefix.
     """
     default = HOMEBREW_DEFAULT_PREFIXES[OS]
-    user_prefix = HOMEBREW_USER_PREFIX.parent.resolve() / HOMEBREW_USER_PREFIX.name
-    if len(str(user_prefix)) <= len(str(default)):
-        return user_prefix
+    if len(str(HOMEBREW_USER_PREFIX)) <= len(str(default)):
+        return HOMEBREW_USER_PREFIX
     return default
 
 
@@ -105,11 +108,20 @@ def install_homebrew(dry_run: bool) -> Path | None:
     # The default prefix requires root permissions: ask for the password now, since
     # the installer runs non-interactively and would fail otherwise.
     if prefix != HOMEBREW_USER_PREFIX and not os.access(prefix, os.W_OK):
-        subprocess.run(["sudo", "-v"], check=True)
+        console.print(f"[yellow]Installing Homebrew to {prefix} requires sudo")
+        if subprocess.run(["sudo", "-v"], check=False).returncode != 0:
+            error(f"Cannot get sudo rights to install Homebrew to {prefix}")
+            return None
 
     with tempfile.NamedTemporaryFile(mode="wb", suffix=".sh") as fp:
-        with urllib.request.urlopen(HOMEBREW_INSTALLER_URL) as response:
-            fp.write(response.read())
+        try:
+            with urllib.request.urlopen(
+                HOMEBREW_INSTALLER_URL, timeout=DOWNLOAD_TIMEOUT
+            ) as response:
+                fp.write(response.read())
+        except OSError as exc:  # URLError and timeouts are OSError subclasses
+            error(f"Cannot download Homebrew installer: {exc}")
+            return None
         fp.flush()
 
         result = subprocess.run(
@@ -339,14 +351,17 @@ def brew_install(brew: Path, package: BrewPackage, cask: bool) -> bool:
     return False
 
 
-def install_tools(dry_run: bool):
+def install_tools(dry_run: bool) -> list[str]:
     """Installs Homebrew if necessary, then packages listed in `packages.json`.
 
     Packages whose executable is already available are skipped.
+
+    Returns:
+        The names of the packages that could not be installed.
     """
     packages_list_path = Path("packages.json")
     if not packages_list_path.exists():
-        return
+        return []
 
     packages = PackageList.model_validate(
         json.loads(packages_list_path.read_text())
@@ -371,22 +386,26 @@ def install_tools(dry_run: bool):
             missing.append((package, cask))
 
     if not missing:
-        return
+        return []
+
+    if dry_run:
+        if brew is None:
+            install_homebrew(dry_run=True)
+        for package, _ in missing:
+            console.print(f"[cyan]==> {package.name}: would be installed")
+        return []
 
     if brew is None:
-        brew = install_homebrew(dry_run)
+        brew = install_homebrew(dry_run=False)
         if brew is None:
-            if not dry_run:
-                error("Homebrew is not available: cannot install packages")
-            for package, _ in missing:
-                console.print(f"[cyan]==> {package.name}: would be installed")
-            return
+            error("Homebrew is not available: cannot install packages")
+            return [package.name for package, _ in missing]
 
-    for package, cask in missing:
-        if dry_run:
-            console.print(f"[cyan]==> {package.name}: would be installed")
-        else:
-            brew_install(brew, package, cask)
+    return [
+        package.name
+        for package, cask in missing
+        if not brew_install(brew, package, cask)
+    ]
 
 
 def main():
@@ -399,6 +418,7 @@ def main():
         fatal_error(f"{dest_root!s} is not a valid directory. Cannot setup dotfiles")
         sys.exit(1)
 
+    failed: list[str] = []
     if config.remove:
         header("== Removing symlinks =================================")
         remove_dotfiles(source_root, dest_root, config)
@@ -407,11 +427,16 @@ def main():
         symlink_dotfiles(source_root, dest_root, config)
 
         header("== Installing tools ==================================")
-        install_tools(config.dry_run)
+        failed = install_tools(config.dry_run)
 
     if config.dry_run:
         console.print()
         console.print("This was a dry run: nothing actually happened")
+
+    if failed:
+        console.print()
+        error(f"{len(failed)} package(s) not installed: {', '.join(failed)}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
