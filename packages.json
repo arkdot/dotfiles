@@ -2,6 +2,7 @@
   "common": {
     "formulae": [
       "bat",
+      "delta",
       "dust",
       "eza",
       "fd",
