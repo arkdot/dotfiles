@@ -28,13 +28,17 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from rich.console import Console
-from rich.progress import Progress
 from rich.prompt import Confirm
 
 # Rich console for logging & prompting
 console = Console(stderr=True, highlight=False)
 
 OS = platform.system().lower()  # "darwin" or "linux"
+
+# Paths are relative to this script so it can be run from any directory.
+REPO_DIR = Path(__file__).resolve().parent
+DOTFILES_DIR = REPO_DIR / "home"
+PACKAGES_FILE = REPO_DIR / "packages.json"
 
 
 # == Homebrew ===========================================================================================
@@ -84,7 +88,7 @@ def homebrew_prefix() -> Path:
     return default
 
 
-def install_homebrew(dry_run: bool) -> Path | None:
+def install_homebrew(config: Config) -> Path | None:
     """Installs Homebrew using the official installer.
 
     Returns:
@@ -102,7 +106,7 @@ def install_homebrew(dry_run: bool) -> Path | None:
         )
 
     console.print(f"[cyan]==> Installing Homebrew to {prefix}")
-    if dry_run:
+    if config.dry_run:
         return None
 
     # The default prefix requires root permissions: ask for the password now, since
@@ -148,6 +152,7 @@ class BrewPackage(StrictModel):
 
     name: str
     executable: str = ""
+    cask: bool = False  # set from the list the package appears in
 
     @model_validator(mode="before")
     @classmethod
@@ -163,6 +168,15 @@ class PackageGroup(StrictModel):
     formulae: list[BrewPackage] = Field(default_factory=list)
     casks: list[BrewPackage] = Field(default_factory=list)
 
+    @field_validator("casks", mode="after")
+    @classmethod
+    def mark_casks(cls, casks: list[BrewPackage]) -> list[BrewPackage]:
+        return [package.model_copy(update={"cask": True}) for package in casks]
+
+    @property
+    def packages(self) -> list[BrewPackage]:
+        return self.formulae + self.casks
+
 
 class PackageList(StrictModel):
     """Contents of `packages.json`: packages for all OSes, then OS specific packages."""
@@ -176,12 +190,14 @@ class PackageList(StrictModel):
     def none_as_empty(cls, value):
         return {} if value is None else value
 
-    def for_os(self, os_name: str) -> PackageGroup:
+    def for_os(self, os_name: str) -> list[BrewPackage]:
+        """Returns common and `os_name` specific packages, without duplicates."""
         specific: PackageGroup = getattr(self, os_name, PackageGroup())
-        return PackageGroup(
-            formulae=self.common.formulae + specific.formulae,
-            casks=self.common.casks + specific.casks,
-        )
+        unique = {
+            (package.name, package.cask): package
+            for package in self.common.packages + specific.packages
+        }
+        return list(unique.values())
 
 
 # =======================================================================================================
@@ -242,7 +258,7 @@ def iter_dotfiles(root: Path, dest_dir: Path) -> Iterator[tuple[Path, Path]]:
     Creates the destination path on the fly.
     """
     return (
-        (source, dest_dir / source.relative_to(source.parts[0]))
+        (source, dest_dir / source.relative_to(root))
         for source in root.glob("**/*")
     )
 
@@ -272,17 +288,18 @@ def remove_dotfiles(root: Path, destination: Path, config: Config):
                 dest_path.rmdir()
 
 
-def confirm_update(source: Path, target: Path, force: bool, dry_run: bool) -> bool:
+def confirm_update(source: Path, target: Path, config: Config) -> bool:
     """Asks for confirmation before removing and replacing a file or symlink.
 
-    If `force` is `False`, asks for user confirmation.
-    If `dry_run` is `True`, still prints log messages but actually does nothing.
+    If `config.force` is `False`, asks for user confirmation.
+    If `config.dry_run` is `True`, still prints log messages but actually does nothing.
 
     Returns:
         bool: `True` if the file was confirmed to be destroyed by the user, `False` otherwise
     """
+    dry_run = config.dry_run
     destroy = True
-    if not dry_run and not force:
+    if not dry_run and not config.force:
         destroy = Confirm.ask(f"{target!s}: already exists. Destroy it?")
 
     if destroy:
@@ -297,7 +314,6 @@ def confirm_update(source: Path, target: Path, force: bool, dry_run: bool) -> bo
 def symlink_dotfiles(root: Path, destination: Path, config: Config):
     """Recursively creates directory and links to files from `root` to `destination`."""
     dry_run = config.dry_run
-    force = config.force
 
     for source_path, dest_path in iter_dotfiles(root, destination):
         # source_path is a directory: creates destination directory if does not exist
@@ -316,11 +332,9 @@ def symlink_dotfiles(root: Path, destination: Path, config: Config):
             if dest_path.exists(follow_symlinks=False):
                 if dest_path.is_symlink():
                     if dest_path.resolve() != source_path.resolve():
-                        confirm_update(
-                            source_path, dest_path, force=force, dry_run=dry_run
-                        )
+                        confirm_update(source_path, dest_path, config)
                 else:
-                    confirm_update(source_path, dest_path, force=force, dry_run=dry_run)
+                    confirm_update(source_path, dest_path, config)
 
             else:
                 # dest_path does not exist: creates a new symlink
@@ -334,84 +348,94 @@ def has_command(command: str) -> bool:
     return shutil.which(command) is not None
 
 
-def brew_install(brew: Path, package: BrewPackage, cask: bool) -> bool:
-    """Runs `brew install [--cask] <package>` and displays progress."""
-    command = [str(brew), "install", *(["--cask"] if cask else []), package.name]
-    prefix = f"==> {package.name}"
-
-    with Progress(console=console) as progress:
-        task = progress.add_task(f"[cyan]{prefix}...", total=None)
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
-        if result.returncode == 0:
-            progress.update(task, description=f"[green]{prefix}: Done!")
-            return True
-        progress.update(task, description=f"[bold red]{prefix}: Failed")
-
-    error(f"{' '.join(command)}:\n{result.stderr.strip()}")
-    return False
+def load_packages(path: Path) -> list[BrewPackage]:
+    """Returns the packages listed in `path` for the current OS."""
+    if not path.exists():
+        return []
+    return PackageList.model_validate(json.loads(path.read_text())).for_os(OS)
 
 
-def install_tools(dry_run: bool) -> list[str]:
-    """Installs Homebrew if necessary, then packages listed in `packages.json`.
+def missing_packages(packages: list[BrewPackage]) -> list[BrewPackage]:
+    """Returns the packages whose executable is not available."""
+    missing = []
+    for package in packages:
+        if has_command(package.executable):
+            console.print(f"[cyan]==> {package.name}: already installed, skipping")
+        else:
+            missing.append(package)
+    return missing
 
-    Packages whose executable is already available are skipped.
+
+def add_to_path(directory: Path):
+    """Prepends `directory` to PATH, so that `has_command` sees its executables."""
+    os.environ["PATH"] = f"{directory}{os.pathsep}{os.environ['PATH']}"
+
+
+def ensure_brew(config: Config) -> Path | None:
+    """Returns the `brew` executable, installing Homebrew first if necessary.
+
+    Returns None if Homebrew is not available (always the case on a dry run
+    when Homebrew is not installed).
+    """
+    brew = find_brew() or install_homebrew(config)
+    if brew is not None:
+        add_to_path(brew.parent)
+    return brew
+
+
+def brew_install(brew: Path, packages: list[BrewPackage]) -> list[str]:
+    """Installs `packages` with one `brew install` call per kind (formulae, casks).
+
+    Brew output is displayed as it goes.
+
+    Returns:
+        The names of the packages whose executable is still missing afterwards.
+    """
+    for cask in (False, True):
+        names = [package.name for package in packages if package.cask == cask]
+        if names:
+            command = [str(brew), "install", *(["--cask"] if cask else []), *names]
+            console.print(f"[cyan]==> {' '.join(command[1:])}")
+            subprocess.run(command, check=False)
+
+    # Brew may fail on one package but install the others: check each of them.
+    return [package.name for package in packages if not has_command(package.executable)]
+
+
+def install_tools(config: Config) -> list[str]:
+    """Installs packages listed in `packages.json` with Homebrew.
+
+    Packages whose executable is already available are skipped. Homebrew is
+    installed only if there is something to install.
 
     Returns:
         The names of the packages that could not be installed.
     """
-    packages_list_path = Path("packages.json")
-    if not packages_list_path.exists():
-        return []
+    # Makes packages installed by an existing Homebrew visible to `has_command`
+    if (brew := find_brew()) is not None:
+        add_to_path(brew.parent)
 
-    packages = PackageList.model_validate(
-        json.loads(packages_list_path.read_text())
-    ).for_os(OS)
-
-    to_install = [
-        (package, cask)
-        for cask, group in ((False, packages.formulae), (True, packages.casks))
-        for package in group
-    ]
-
-    brew = find_brew()
-    if brew is not None:
-        # Makes packages installed by Homebrew visible to `has_command`
-        os.environ["PATH"] = f"{brew.parent}{os.pathsep}{os.environ['PATH']}"
-
-    missing = []
-    for package, cask in to_install:
-        if has_command(package.executable):
-            console.print(f"[cyan]==> {package.name}: already installed, skipping")
-        else:
-            missing.append((package, cask))
-
+    missing = missing_packages(load_packages(PACKAGES_FILE))
     if not missing:
         return []
 
-    if dry_run:
-        if brew is None:
-            install_homebrew(dry_run=True)
-        for package, _ in missing:
+    brew = ensure_brew(config)
+
+    if config.dry_run:
+        for package in missing:
             console.print(f"[cyan]==> {package.name}: would be installed")
         return []
 
     if brew is None:
-        brew = install_homebrew(dry_run=False)
-        if brew is None:
-            error("Homebrew is not available: cannot install packages")
-            return [package.name for package, _ in missing]
+        error("Homebrew is not available: cannot install packages")
+        return [package.name for package in missing]
 
-    return [
-        package.name
-        for package, cask in missing
-        if not brew_install(brew, package, cask)
-    ]
+    return brew_install(brew, missing)
 
 
 def main():
     config = parse_command_line()
 
-    source_root = Path("home")
     dest_root = Path.home()
 
     if not dest_root.is_dir():
@@ -421,13 +445,13 @@ def main():
     failed: list[str] = []
     if config.remove:
         header("== Removing symlinks =================================")
-        remove_dotfiles(source_root, dest_root, config)
+        remove_dotfiles(DOTFILES_DIR, dest_root, config)
     else:
         header("== Symlink dotfiles ==================================")
-        symlink_dotfiles(source_root, dest_root, config)
+        symlink_dotfiles(DOTFILES_DIR, dest_root, config)
 
         header("== Installing tools ==================================")
-        failed = install_tools(config.dry_run)
+        failed = install_tools(config)
 
     if config.dry_run:
         console.print()
