@@ -18,7 +18,7 @@
   },
   "darwin": {
     "formulae": [],
-    "casks": ["alacritty"]
+    "casks": []
   },
   "linux": {
     "formulae": [],
