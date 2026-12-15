@@ -1,5 +1,3 @@
-prepend_path_if_exists $HOME/.fzf/bin
-
 if has_command "fzf"; then
     # Requires fd, bat, and eza to be installed
     if command -v fd >/dev/null && command -v bat >/dev/null && command -v eza >/dev/null; then

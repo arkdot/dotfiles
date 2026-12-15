@@ -34,7 +34,7 @@ return {
         if vim.fn.executable("tree-sitter") == 1 then
             require("nvim-treesitter").install(parsers)
         else
-            vim.notify("tree-sitter CLI not found: parsers are not installed (see packages.json)", vim.log.levels.WARN)
+            vim.notify("tree-sitter CLI not found: parsers are not installed (see Brewfile)", vim.log.levels.WARN)
         end
 
         vim.api.nvim_create_autocmd("FileType", {

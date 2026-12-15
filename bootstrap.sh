@@ -27,7 +27,7 @@ title() {
 
 main() {
     echo -e "${red}!!! WARNING !!!${reset}"
-    echo -e "${red}This script will delete all your configuration files${reset}"
+    echo -e "${red}Existing configuration files will be moved to ~/.dotfiles-backup${reset}"
     echo -e "${yellow}Press enter key to continue...${reset}"
     read -r < /dev/tty
 
@@ -48,8 +48,8 @@ main() {
         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -q -y --no-modify-path
     fi
 
-    # Reads answers to install.py prompts from the terminal, not from this script
-    uv run ./install.py < /dev/tty
+    # Reads input (e.g. sudo password) from the terminal, not from this script
+    ./install.sh < /dev/tty
 
     echo -e "${green}All done!. For the changes to take effect, run: source ~/.zshrc or source ~/.bashrc.${reset}"
 }
