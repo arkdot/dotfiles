@@ -35,6 +35,18 @@ to `~/.homebrew`. The installer refuses prefixes longer than the default one
 
 `uv` and `cargo` are installed by `bootstrap.sh` with their official installers.
 
+## macOS preferences
+
+`macos.sh` sets macOS preferences (keyboard, trackpad, Dock, Finder, firewall...).
+It only writes settings that differ, and can be run again at any time:
+
+```
+./macos.sh -n   # show what would change
+./macos.sh      # apply (asks for sudo for the firewall)
+```
+
+Keyboard settings take effect after logging out.
+
 ## Installation from the github repo
 
 ```
