@@ -1,0 +1,27 @@
+# Global gitignore: git reads $XDG_CONFIG_HOME/git/ignore automatically.
+# Only files created by the OS, editors and local tools: project specific
+# patterns belong in each repository's .gitignore.
+
+# macOS
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+
+# Linux
+.directory
+.Trash-*
+*~
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# Editors
+*.swp
+*.swo
+.*.sw?
+
+# Local environment
+.env.local
+.direnv/

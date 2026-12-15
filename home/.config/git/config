@@ -4,6 +4,33 @@
 [push]
     default = simple
     autoSetupRemote = true
+    followTags = true            # also push annotated tags reachable from the pushed commits
+
+[fetch]
+    prune = true                 # remove remote-tracking branches deleted on the remote
+
+[rebase]
+    autoStash = true             # stash/unstash uncommitted changes around a rebase
+    autoSquash = true            # apply fixup!/squash! commits automatically
+    updateRefs = true            # move stacked branches along with the rebased one
+
+[rerere]
+    enabled = true               # remember conflict resolutions and replay them
+
+[commit]
+    verbose = true               # show the diff in the commit message editor
+
+[branch]
+    sort = -committerdate        # most recently used branches first
+
+[tag]
+    sort = version:refname       # v1.10.0 after v1.9.0
+
+[column]
+    ui = auto                    # list branches/tags in columns
+
+[help]
+    autocorrect = prompt         # offer to run the corrected command on typos
 
 [pull]
 	rebase = false
@@ -18,10 +45,12 @@
     navigate = true
 
 [merge]
-    conflictstyle = diff3
+    conflictstyle = zdiff3       # like diff3, without the lines common to both sides
 
 [diff]
     colorMoved = default
+    algorithm = histogram        # more readable diffs than the default (myers)
+    renames = copies             # also detect copied files
 
 [color]
     branch = auto
