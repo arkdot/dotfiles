@@ -6,7 +6,7 @@
 # - LC_NUMERIC stays English: a decimal comma breaks scripts parsing numbers
 #   (e.g. `printf "%.1f" 1.5` fails with LC_NUMERIC=fr_FR.UTF-8).
 _locales=$(locale -a 2>/dev/null)
-_has_locale() { printf '%s\n' "$_locales" | grep -qixE "${1}\.utf-?8"; }
+_has_locale() { printf '%s\n' "$_locales" | command grep -qixE "${1}\.utf-?8"; }
 
 unset LC_ALL LC_CTYPE
 if _has_locale en_US; then
