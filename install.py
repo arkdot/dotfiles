@@ -288,6 +288,31 @@ def remove_dotfiles(root: Path, destination: Path, config: Config):
                 dest_path.rmdir()
 
 
+def prune_dangling_links(root: Path, destination: Path, config: Config):
+    """Removes symlinks to files that no longer exist in `root`.
+
+    Such links are left behind when a file is removed or renamed in the repo.
+    Only links pointing into `root` are removed, and only directories that exist
+    in `root` are scanned (not the whole destination).
+    """
+    root = root.resolve()
+    source_dirs = [root, *(path for path in root.glob("**/*") if path.is_dir())]
+
+    for source_dir in source_dirs:
+        dest_dir = destination / source_dir.relative_to(root)
+        if not dest_dir.is_dir() or dest_dir.is_symlink():
+            continue
+
+        for entry in dest_dir.iterdir():
+            if not entry.is_symlink() or entry.exists():
+                continue
+            target = Path(os.readlink(entry))
+            if target.is_absolute() and target.is_relative_to(root):
+                log_deleted(entry)
+                if not config.dry_run:
+                    entry.unlink()
+
+
 def confirm_update(source: Path, target: Path, config: Config) -> bool:
     """Asks for confirmation before removing and replacing a file or symlink.
 
@@ -446,8 +471,10 @@ def main():
     if config.remove:
         header("== Removing symlinks =================================")
         remove_dotfiles(DOTFILES_DIR, dest_root, config)
+        prune_dangling_links(DOTFILES_DIR, dest_root, config)
     else:
         header("== Symlink dotfiles ==================================")
+        prune_dangling_links(DOTFILES_DIR, dest_root, config)
         symlink_dotfiles(DOTFILES_DIR, dest_root, config)
 
         header("== Installing tools ==================================")
