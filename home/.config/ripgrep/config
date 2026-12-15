@@ -1,0 +1,11 @@
+# ripgrep configuration (loaded through $RIPGREP_CONFIG_PATH).
+# One argument per line. Override per command, e.g. `rg --no-hidden`, `rg -s`.
+
+# Case-insensitive unless the pattern contains an uppercase letter.
+--smart-case
+
+# Search hidden files and directories...
+--hidden
+
+# ...but not the .git directory.
+--glob=!.git/

@@ -24,8 +24,7 @@ else
 fi
 
 
-alias grep="grep --color"
-alias egrep="egrep --color"
+alias grep="grep --color=auto"
 
 # Other aliases
 alias rle="readlink -e"
