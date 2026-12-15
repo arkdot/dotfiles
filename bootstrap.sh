@@ -1,4 +1,13 @@
-#!/bin/sh
+#!/usr/bin/env bash
+#
+# Installs the dotfiles from the GitHub repo:
+#
+#   curl -sL https://raw.githubusercontent.com/arkdot/dotfiles/refs/heads/main/bootstrap.sh | bash
+#
+# When piped into bash, the script itself is read from stdin. User input is
+# therefore read from /dev/tty, and everything runs in `main`, called on the
+# last line, so that nothing is executed before the whole script is downloaded.
+
 set -e
 
 red=$(tput setaf 1)
@@ -16,32 +25,33 @@ title() {
     echo
 }
 
-echo -e "${red}!!! WARNING !!!${reset}"
-echo -e "${red}This script will delete all your configuration files${reset}"
-echo -e "${yellow}Press enter key to continue...${reset}"
-read key
+main() {
+    echo -e "${red}!!! WARNING !!!${reset}"
+    echo -e "${red}This script will delete all your configuration files${reset}"
+    echo -e "${yellow}Press enter key to continue...${reset}"
+    read -r < /dev/tty
 
+    title "Cloning the repo"
+    git clone --recurse-submodules https://github.com/arkdot/dotfiles.git
+    cd dotfiles
 
-title "Cloning the repo"
-git clone --recurse-submodules https://github.com/arkdot/dotfiles.git && \
-cd dotfiles
+    # Installs uv if necessary
+    if ! has_command "uv"; then
+        title "Installing uv"
+        curl -LsSf https://astral.sh/uv/install.sh | sh -s -- -q --no-modify-path
+        PATH="${HOME}/.local/bin:${PATH}"
+    fi
 
-# Installs uv if necessary
-if ! has_command "uv"; then
-    title "Installing uv"
-    curl -LsSf https://astral.sh/uv/install.sh | sh -s -- -q --no-modify-path
-    PATH="${HOME}/.local/bin:${PATH}"
-fi
+    # Installs cargo (rust toolchain) if necessary
+    if ! has_command "cargo" && [ ! -x "${HOME}/.cargo/bin/cargo" ]; then
+        title "Installing cargo"
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -q -y --no-modify-path
+    fi
 
-# Installs cargo (rust toolchain) if necessary
-if ! has_command "cargo" && [ ! -x "${HOME}/.cargo/bin/cargo" ]; then
-    title "Installing cargo"
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -q -y --no-modify-path
-fi
+    # Reads answers to install.py prompts from the terminal, not from this script
+    uv run ./install.py < /dev/tty
 
-uv run ./install.py
+    echo -e "${green}All done!. For the changes to take effect, run: source ~/.zshrc or source ~/.bashrc.${reset}"
+}
 
-
-echo -e "${green}All done!. For the changes to take effect, run: source ~/.zshrc or source ~/.bashrc.${reset}"
-
-unset red green yellow bold reset key
+main "$@"
