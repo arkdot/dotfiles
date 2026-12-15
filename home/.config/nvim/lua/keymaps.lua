@@ -32,5 +32,8 @@ vim.keymap.set("x", "<leader>p", '"_dP', { desc = "Paste over selection" })
 -- Write all buffers
 vim.keymap.set("n", "<leader>w", ":wa<CR>", { silent = false })
 
--- Comment the current line (built-in commenting; `gc` is the operator).
+-- Commenting, using the built-in `gc` operator.
+-- `<leader>ca` (code action, see lsp.lua) takes precedence over `<leader>c` followed
+-- by an `a` text object: use `gc` for those (e.g. `gcap`).
+vim.keymap.set({ "n", "x" }, "<leader>c", "gc", { remap = true, desc = "[C]omment (operator)" })
 vim.keymap.set("n", "<leader>cl", "gcc", { remap = true, desc = "[C]omment [L]ine" })
