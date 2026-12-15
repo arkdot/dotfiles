@@ -1,15 +1,49 @@
 # Move files/directories to trash.
+#
+# Uses, in order of preference:
+#   - the $TRASH directory, if set,
+#   - the system trash command (macOS 15+, `gio` on Linux desktops),
+#   - ~/.Trash or $XDG_DATA_HOME/Trash/files.
+# In a trash directory, files are renamed (name.1, name.2...) on name collision.
 trash() {
-    [[ $# -lt 1 ]] && echo "usage: trash SOURCE..." && return
+    if [[ $# -lt 1 ]]; then
+        echo "usage: trash SOURCE..." >&2
+        return 1
+    fi
 
-    [[ -n $TRASH ]] && TRASH=$TRASH
-    [[ -z $TRASH ]] && [[ -d $HOME/.Trash ]] && TRASH=$HOME/.Trash
-    [[ -z $TRASH ]] && [[ -d $HOME/.local/share/Trash ]] && TRASH=$HOME/.local/share/Trash
+    local trash_dir="${TRASH:-}"
+    if [[ -z $trash_dir ]]; then
+        if [[ -x /usr/bin/trash ]]; then
+            /usr/bin/trash "$@"
+            return
+        elif command -v gio > /dev/null; then
+            gio trash -- "$@"
+            return
+        elif [[ -d $HOME/.Trash ]]; then
+            trash_dir="$HOME/.Trash"
+        else
+            trash_dir="${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files"
+        fi
+    fi
+    mkdir -p "$trash_dir" || return 1
 
-    # No trash found: create one.
-    [[ -z $TRASH ]] && TRASH=$HOME/.Trash && mkdir $TRASH
-
-    mv -b $* $TRASH    
+    local src name dest n rc=0
+    for src in "$@"; do
+        if [[ ! -e $src && ! -L $src ]]; then
+            echo "trash: $src: no such file or directory" >&2
+            rc=1
+            continue
+        fi
+        name=$(basename -- "$src")
+        dest="$trash_dir/$name"
+        n=1
+        while [[ -e $dest || -L $dest ]]; do
+            dest="$trash_dir/$name.$n"
+            n=$((n + 1))
+        done
+        mv -- "$src" "$dest" || rc=1
+    done
+    return $rc
 }
 
 # Base function to create a tarball from a directory.
