@@ -5,8 +5,8 @@ vim.keymap.set("n", "<leader>R", "<cmd>restart<CR>")
 vim.keymap.set("n", "J", "mzJ`z")
 
 -- Keeping the cursor centered.
-vim.keymap.set({"n", "v"}, "<C-d>", "<C-d>zz", { desc = "Scroll downwards" })
-vim.keymap.set({"n", "v"}, "<C-s>", "<C-u>zz", { desc = "Scroll upwards" })
+vim.keymap.set({ "n", "v" }, "<C-d>", "<C-d>zz", { desc = "Scroll downwards" })
+vim.keymap.set({ "n", "v" }, "<C-s>", "<C-u>zz", { desc = "Scroll upwards" })
 vim.keymap.set("n", "n", "nzzzv", { desc = "Next result" })
 vim.keymap.set("n", "N", "Nzzzv", { desc = "Previous result" })
 
@@ -31,3 +31,6 @@ vim.keymap.set("x", "<leader>p", '"_dP', { desc = "Paste over selection" })
 
 -- Write all buffers
 vim.keymap.set("n", "<leader>w", ":wa<CR>", { silent = false })
+
+-- Comment the current line (built-in commenting; `gc` is the operator).
+vim.keymap.set("n", "<leader>cl", "gcc", { remap = true, desc = "[C]omment [L]ine" })

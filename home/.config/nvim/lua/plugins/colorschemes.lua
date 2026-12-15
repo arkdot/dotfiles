@@ -1,22 +1,25 @@
+-- rose-pine is the main colorscheme (matches the alacritty theme).
+-- Others are loaded only when selected with `:colorscheme <name>`.
 return {
-    {
-        "vague-theme/vague.nvim",
-        lazy = false, -- make sure we load this during startup if it is your main colorscheme
-        priority = 1000, -- make sure to load this before all the other plugins
-        config = function()
-            require("vague").setup({ })
-        end
-    },
-    {
-        "catppuccin/nvim",
-        name = "catpuccin",
-        priority = 1000,
-    },
     {
         "rose-pine/neovim",
         name = "rose-pine",
+        lazy = false,
+        priority = 1000,
         config = function()
             vim.cmd("colorscheme rose-pine")
-        end
-    }
+        end,
+    },
+    {
+        "vague-theme/vague.nvim",
+        lazy = true,
+        config = function()
+            require("vague").setup({})
+        end,
+    },
+    {
+        "catppuccin/nvim",
+        name = "catppuccin",
+        lazy = true,
+    },
 }

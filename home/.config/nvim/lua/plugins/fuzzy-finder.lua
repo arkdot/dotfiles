@@ -13,6 +13,5 @@ return {
         { "<leader>f<", "<cmd>FzfLua resume<cr>", desc = "Resume last fzf command" },
         { "z=", "<cmd>FzfLua spell_suggest<cr>", desc = "Spelling suggestions" },
     },
-    opts = {
-    },
+    opts = {},
 }

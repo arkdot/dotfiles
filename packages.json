@@ -9,9 +9,11 @@
       "fzf",
       "lazygit",
       { "name": "neovim", "executable": "nvim" },
+      "node",
       { "name": "ripgrep", "executable": "rg" },
       "starship",
       "tmux",
+      { "name": "tree-sitter-cli", "executable": "tree-sitter" },
       "zoxide"
     ],
     "casks": []
