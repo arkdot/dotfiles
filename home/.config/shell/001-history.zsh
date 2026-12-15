@@ -7,7 +7,6 @@ setopt hist_save_no_dups       # if a new command is a duplicate of the previous
 setopt hist_ignore_space       # remove command line from history list when first character is a space
 setopt hist_reduce_blanks      # remove superfluous blanks from history items
 setopt hist_verify             # show command with history expansion to user before running it
-setopt histignorespace         # remove commands from the history when the first character is a space
 setopt inc_append_history      # save history entries as soon as they are entered
 setopt share_history           # share history between different instances of the shell
 
