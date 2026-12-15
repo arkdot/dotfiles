@@ -14,7 +14,9 @@
       "starship",
       "tmux",
       { "name": "tree-sitter-cli", "executable": "tree-sitter" },
-      "zoxide"
+      "zoxide",
+      { "name": "zsh-autosuggestions", "executable": null },
+      { "name": "zsh-syntax-highlighting", "executable": null }
     ],
     "casks": []
   },

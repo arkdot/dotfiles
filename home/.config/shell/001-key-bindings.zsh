@@ -2,9 +2,16 @@
 # Restores Ctrl/A and Ctrl/E to move to the beginning and end of the line.
 bindkey -e
 
-# Start typing + [Up-Arrow] - fuzzy find history forward
-bindkey '^[[A' history-search-backward
-bindkey '^[[B' history-search-forward
+# Start typing + [Up-Arrow]/[Down-Arrow]: search history for commands starting with
+# everything typed so far (not just the first word). Both normal (^[[A) and
+# application (^[OA) cursor key modes are bound.
+autoload -U up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search
+bindkey '^[OA' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search
+bindkey '^[OB' down-line-or-beginning-search
 
 # [Ctrl-RightArrow] - move forward one word
 bindkey -M emacs '^[[1;5C' forward-word

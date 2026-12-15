@@ -148,10 +148,14 @@ class StrictModel(BaseModel):
 
 
 class BrewPackage(StrictModel):
-    """A formula or cask, and the executable used to tell whether it is already installed."""
+    """A formula or cask, and the executable used to tell whether it is already installed.
+
+    `executable` defaults to the package name. Set it to null for packages without
+    an executable (e.g. shell plugins): they are then checked with `brew list`.
+    """
 
     name: str
-    executable: str = ""
+    executable: str | None
     cask: bool = False  # set from the list the package appears in
 
     @model_validator(mode="before")
@@ -159,7 +163,7 @@ class BrewPackage(StrictModel):
     def from_string(cls, data):
         if isinstance(data, str):
             data = {"name": data}
-        if isinstance(data, dict) and not data.get("executable"):
+        if isinstance(data, dict) and "executable" not in data:
             data = data | {"executable": data["name"]}
         return data
 
@@ -380,11 +384,25 @@ def load_packages(path: Path) -> list[BrewPackage]:
     return PackageList.model_validate(json.loads(path.read_text())).for_os(OS)
 
 
-def missing_packages(packages: list[BrewPackage]) -> list[BrewPackage]:
-    """Returns the packages whose executable is not available."""
+def is_installed(package: BrewPackage, brew: Path | None) -> bool:
+    """Returns true if the package executable is available.
+
+    Packages without an executable are asked to Homebrew (not installed if there is no Homebrew).
+    """
+    if package.executable is not None:
+        return has_command(package.executable)
+    if brew is None:
+        return False
+    kind = "--cask" if package.cask else "--formula"
+    command = [str(brew), "list", kind, package.name]
+    return subprocess.run(command, capture_output=True, check=False).returncode == 0
+
+
+def missing_packages(packages: list[BrewPackage], brew: Path | None) -> list[BrewPackage]:
+    """Returns the packages that are not installed."""
     missing = []
     for package in packages:
-        if has_command(package.executable):
+        if is_installed(package, brew):
             console.print(f"[cyan]==> {package.name}: already installed, skipping")
         else:
             missing.append(package)
@@ -414,7 +432,7 @@ def brew_install(brew: Path, packages: list[BrewPackage]) -> list[str]:
     Brew output is displayed as it goes.
 
     Returns:
-        The names of the packages whose executable is still missing afterwards.
+        The names of the packages that are still missing afterwards.
     """
     for cask in (False, True):
         names = [package.name for package in packages if package.cask == cask]
@@ -424,7 +442,7 @@ def brew_install(brew: Path, packages: list[BrewPackage]) -> list[str]:
             subprocess.run(command, check=False)
 
     # Brew may fail on one package but install the others: check each of them.
-    return [package.name for package in packages if not has_command(package.executable)]
+    return [package.name for package in packages if not is_installed(package, brew)]
 
 
 def install_tools(config: Config) -> list[str]:
@@ -440,7 +458,7 @@ def install_tools(config: Config) -> list[str]:
     if (brew := find_brew()) is not None:
         add_to_path(brew.parent)
 
-    missing = missing_packages(load_packages(PACKAGES_FILE))
+    missing = missing_packages(load_packages(PACKAGES_FILE), brew)
     if not missing:
         return []
 

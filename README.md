@@ -33,7 +33,9 @@ to `~/.homebrew`. The installer refuses prefixes longer than the default one
 ```
 
 A package is skipped if its executable (the package name unless `executable`
-is given) is already available on the system.
+is given) is already available on the system. Packages without an executable
+(e.g. zsh plugins) use `"executable": null`: they are skipped if Homebrew
+reports them as installed.
 
 `uv` and `cargo` are installed by `bootstrap.sh` with their official installers.
 

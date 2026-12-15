@@ -1,3 +1,4 @@
+setopt extended_history       # save the timestamp and duration of each command
 setopt hist_expire_dups_first  # delete duplicates first when HISTFILE size exceeds HISTSIZE
 setopt hist_find_no_dups       # when searching history don't show results already cycled through twice
 setopt hist_ignore_dups        # do not write events to history that are duplicates of previous events
