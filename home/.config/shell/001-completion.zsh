@@ -9,17 +9,23 @@ fpath=($ZSH_CACHE_DIR/completions $fpath)
 # Stores zcompdump to cache dir instead of default ZDOTDIR.
 [ -z "$ZSH_COMPDUMP" ] && export ZSH_COMPDUMP="$ZSH_CACHE_DIR/.zcompdump-$HOST"
 
-# Loads and configures completion system.
-autoload -U compaudit compinit zrecompile
-
-# Shamelessly borrowed from Prezto. Regenerates the completion cache approximately daily.
-_comp_files=($XDG_CACHE_HOME/zsh/zcompcache(Nm-20))
-if (( $#_comp_files )); then
-    compinit -i -C -d "$XDG_CACHE_HOME/zsh/zcompcache"
+# Loads the completion system (once: each compinit call rescans fpath).
+# The dump is checked and regenerated when older than 20 hours (borrowed from
+# Prezto); otherwise it is loaded as is (-C), which makes startup faster.
+# -u: use completions from directories compaudit considers insecure (e.g.
+# group writable Homebrew directories) without asking.
+autoload -U compinit
+_comp_dump=($ZSH_COMPDUMP(N.mh-20))
+if (( $#_comp_dump )); then
+    compinit -u -C -d "$ZSH_COMPDUMP"
 else
-    compinit -i -d "$XDG_CACHE_HOME/zsh/zcompcache"
+    compinit -u -d "$ZSH_COMPDUMP"
+    touch "$ZSH_COMPDUMP"  # the dump is only rewritten if completions changed
 fi
-unset _comp_files
+unset _comp_dump
+
+# Bash completion functions (e.g. for tools that only ship bash completions)
+autoload -U +X bashcompinit && bashcompinit
 
 
 # Set completion colors to be the same as `ls`.
@@ -104,7 +110,3 @@ if [[ ${COMPLETION_WAITING_DOTS:-false} != false ]]; then
   bindkey -M viins "^I" expand-or-complete-with-dots
   bindkey -M vicmd "^I" expand-or-complete-with-dots
 fi
-
-# automatically load bash completion functions
-autoload -U +X bashcompinit && bashcompinit
-compinit -u -d "$ZSH_COMPDUMP"

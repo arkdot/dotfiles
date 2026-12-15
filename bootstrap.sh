@@ -10,6 +10,10 @@
 
 set -e
 
+# Where the repo is cloned. Can be changed with:
+#   curl -sL .../bootstrap.sh | DOTFILES_DIR=~/somewhere bash
+DOTFILES_DIR=${DOTFILES_DIR:-$HOME/.dotfiles}
+
 red=$(tput setaf 1)
 green=$(tput setaf 2)
 yellow=$(tput setaf 3)
@@ -31,9 +35,16 @@ main() {
     echo -e "${yellow}Press enter key to continue...${reset}"
     read -r < /dev/tty
 
-    title "Cloning the repo"
-    git clone --recurse-submodules https://github.com/arkdot/dotfiles.git
-    cd dotfiles
+    # Links point into the repo: clone it to a fixed place, not the current directory
+    if [ -e "$DOTFILES_DIR" ]; then
+        echo -e "${red}${DOTFILES_DIR} already exists.${reset}"
+        echo "Update it with git, then run ${DOTFILES_DIR}/install.sh"
+        exit 1
+    fi
+
+    title "Cloning the repo to ${DOTFILES_DIR}"
+    git clone https://github.com/arkdot/dotfiles.git "$DOTFILES_DIR"
+    cd "$DOTFILES_DIR"
 
     # Installs uv if necessary
     if ! has_command "uv"; then

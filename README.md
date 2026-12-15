@@ -52,3 +52,7 @@ Keyboard settings take effect after logging out.
 ```
 curl -sL https://raw.githubusercontent.com/arkdot/dotfiles/refs/heads/main/bootstrap.sh | bash
 ```
+
+The repo is cloned to `~/.dotfiles` (set `DOTFILES_DIR` to change it: links
+point into the repo, so it must stay where it is). `bootstrap.sh` stops if
+the directory already exists.
