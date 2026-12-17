@@ -8,7 +8,7 @@
 #
 # Only settings that differ from the wanted value are written and displayed.
 # Safe to run again. Some settings (keyboard) need a logout to take effect.
-# The firewall settings need sudo: the password is asked once, if needed.
+# The firewall and remote login settings need sudo: the password is asked once, if needed.
 
 set -euo pipefail
 
@@ -181,6 +181,21 @@ firewall() {
     fi
 }
 
+remote_login() {
+    title "Remote login (SSH)"
+    # launchd listens on port 22 when Remote Login is on. Password login works
+    # with the macOS default sshd configuration: nothing else to set.
+    if ! nc -z 127.0.0.1 22 2> /dev/null; then
+        echo "  remote login: off -> on"
+        changes=$((changes + 1))
+        # Needs Full Disk Access for the terminal app (System Settings > Privacy & Security)
+        if ! $dry_run && ! sudo systemsetup -setremotelogin on > /dev/null; then
+            printf '\033[33m  could not enable remote login: give the terminal Full Disk Access\033[0m\n'
+            failures=$((failures + 1))
+        fi
+    fi
+}
+
 # ---------------------------------------------------------------------------
 
 main() {
@@ -208,6 +223,7 @@ main() {
     finder
     dialogs
     firewall
+    remote_login
 
     if $dry_run; then
         printf '\n%d setting(s) would change. This was a dry run: nothing actually happened\n' "$changes"
