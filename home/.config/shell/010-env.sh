@@ -26,8 +26,5 @@ fi
 unset _locales
 unset -f _has_locale
 
-# Additional directories to look for programs
-prepend_path_if_exists() { [[ -d "$1" ]] && case ":$PATH:" in *":$1:"*) ;; *) PATH="$1:$PATH" ;; esac; }
-
-prepend_path_if_exists $HOME/.cargo/bin
-prepend_path_if_exists $HOME/.local/bin
+prepend_path_if_exists "$HOME/.cargo/bin"
+prepend_path_if_exists "$HOME/.local/bin"
